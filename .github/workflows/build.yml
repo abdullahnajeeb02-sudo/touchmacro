@@ -156,6 +156,8 @@ jobs:
               private var playing = false
               private var loop = false
               private var forwarding = false
+              private var scale = 1.0
+              private lateinit var gapBtn: Button
 
               override fun onServiceConnected() {
                   wm = getSystemService(WINDOW_SERVICE) as WindowManager
@@ -165,10 +167,17 @@ jobs:
                       text = "Loop: off"
                       setOnClickListener { loop = !loop; text = if (loop) "Loop: on" else "Loop: off" }
                   }
+                  gapBtn = Button(this).apply {
+                      text = "Gaps x1.0"
+                      setOnClickListener {
+                          scale = when (scale) { 1.0 -> 1.5; 1.5 -> 2.0; else -> 1.0 }
+                          text = "Gaps x$scale"
+                      }
+                  }
                   panel = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
                       setBackgroundColor(Color.argb(200, 30, 30, 30))
-                      addView(recBtn); addView(playBtn); addView(loopBtn)
+                      addView(recBtn); addView(playBtn); addView(loopBtn); addView(gapBtn)
                   }
                   showPanel()
               }
@@ -205,9 +214,16 @@ jobs:
                                   MotionEvent.ACTION_UP -> {
                                       cur.add(e.rawX to e.rawY)
                                       val st = Stroke(startOff, now - downAt, cur.toList())
-                                      strokes.add(st)
-                                      forwarding = true
-                                      handler.post { forward(st) } // pass the touch on to the app below
+                                      val last = strokes.lastOrNull()
+                                      val dup = last != null &&
+                                          Math.abs(last.pts.last().first - e.rawX) < 3 &&
+                                          Math.abs(last.pts.last().second - e.rawY) < 3 &&
+                                          startOff - (last.startMs + last.durMs) < 150
+                                      if (!dup) {
+                                          strokes.add(st)
+                                          forwarding = true
+                                          handler.post { forward(st) } // pass the touch on to the app below
+                                      }
                                   }
                               }
                               true
@@ -243,8 +259,8 @@ jobs:
               }
 
               private fun runOnce() {
-                  strokes.forEach { s -> handler.postDelayed({ dispatch(s) }, s.startMs) }
-                  val end = strokes.last().let { it.startMs + it.durMs } + 100
+                  strokes.forEach { s -> handler.postDelayed({ dispatch(s) }, (s.startMs * scale).toLong()) }
+                  val end = strokes.last().let { (it.startMs * scale).toLong() + it.durMs } + 100
                   handler.postDelayed({
                       if (loop && playing) runOnce() else stopPlay()
                   }, end)
