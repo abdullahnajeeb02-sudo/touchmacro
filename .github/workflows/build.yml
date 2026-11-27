@@ -155,6 +155,7 @@ jobs:
               private var recording = false
               private var playing = false
               private var loop = false
+              private var forwarding = false
 
               override fun onServiceConnected() {
                   wm = getSystemService(WINDOW_SERVICE) as WindowManager
@@ -192,6 +193,7 @@ jobs:
                       val v = View(this).apply {
                           setBackgroundColor(Color.argb(12, 255, 0, 0))
                           setOnTouchListener { _, e ->
+                              if (forwarding) return@setOnTouchListener true
                               val now = SystemClock.uptimeMillis()
                               when (e.actionMasked) {
                                   MotionEvent.ACTION_DOWN -> {
@@ -204,6 +206,7 @@ jobs:
                                       cur.add(e.rawX to e.rawY)
                                       val st = Stroke(startOff, now - downAt, cur.toList())
                                       strokes.add(st)
+                                      forwarding = true
                                       handler.post { forward(st) } // pass the touch on to the app below
                                   }
                               }
@@ -255,11 +258,13 @@ jobs:
               // Recording: the transparent layer swallowed the touch, so re-inject it
               // into the app underneath, then make the layer touchable again.
               private fun forward(s: Stroke) {
-                  val lp = recLp ?: return
-                  val v = recorder ?: return
+                  val lp = recLp
+                  val v = recorder
+                  if (lp == null || v == null) { forwarding = false; return }
                   lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                   runCatching { wm.updateViewLayout(v, lp) }
                   val restore = {
+                      forwarding = false
                       recorder?.let {
                           lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
                           runCatching { wm.updateViewLayout(it, lp) }
