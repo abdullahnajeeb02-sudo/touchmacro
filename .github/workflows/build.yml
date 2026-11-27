@@ -155,7 +155,6 @@ jobs:
               private var recording = false
               private var playing = false
               private var loop = false
-              private var forwarding = false
               private var scale = 1.0
               private lateinit var gapBtn: Button
 
@@ -202,7 +201,6 @@ jobs:
                       val v = View(this).apply {
                           setBackgroundColor(Color.argb(12, 255, 0, 0))
                           setOnTouchListener { _, e ->
-                              if (forwarding) return@setOnTouchListener true
                               val now = SystemClock.uptimeMillis()
                               when (e.actionMasked) {
                                   MotionEvent.ACTION_DOWN -> {
@@ -214,16 +212,8 @@ jobs:
                                   MotionEvent.ACTION_UP -> {
                                       cur.add(e.rawX to e.rawY)
                                       val st = Stroke(startOff, now - downAt, cur.toList())
-                                      val last = strokes.lastOrNull()
-                                      val dup = last != null &&
-                                          Math.abs(last.pts.last().first - e.rawX) < 3 &&
-                                          Math.abs(last.pts.last().second - e.rawY) < 3 &&
-                                          startOff - (last.startMs + last.durMs) < 150
-                                      if (!dup) {
-                                          strokes.add(st)
-                                          forwarding = true
-                                          handler.post { forward(st) } // pass the touch on to the app below
-                                      }
+                                      strokes.add(st)
+                                      handler.post { forward(st) } // pass the touch on to the app below
                                   }
                               }
                               true
@@ -245,8 +235,23 @@ jobs:
                   } else {
                       recorder?.let { runCatching { wm.removeView(it) } }
                       recorder = null
+                      removeDuplicates()
                       recording = false; recBtn.text = "Rec (${strokes.size})"
                   }
+              }
+
+              // Drop a stroke that starts exactly where the previous one ended, right after it.
+              private fun removeDuplicates() {
+                  val out = mutableListOf<Stroke>()
+                  for (s in strokes) {
+                      val p = out.lastOrNull()
+                      val same = p != null &&
+                          Math.abs(p.pts.last().first - s.pts.first().first) < 1f &&
+                          Math.abs(p.pts.last().second - s.pts.first().second) < 1f &&
+                          s.startMs - (p.startMs + p.durMs) < 600
+                      if (!same) out.add(s)
+                  }
+                  strokes.clear(); strokes.addAll(out)
               }
 
               // ---------- Playback ----------
@@ -274,20 +279,14 @@ jobs:
               // Recording: the transparent layer swallowed the touch, so re-inject it
               // into the app underneath, then make the layer touchable again.
               private fun forward(s: Stroke) {
-                  val lp = recLp
-                  val v = recorder
-                  if (lp == null || v == null) { forwarding = false; return }
+                  val lp = recLp ?: return
+                  val v = recorder ?: return
                   lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                   runCatching { wm.updateViewLayout(v, lp) }
-                  var done = false
                   val restore = {
-                      if (!done) {
-                          done = true
-                          forwarding = false
-                          recorder?.let {
-                              lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-                              runCatching { wm.updateViewLayout(it, lp) }
-                          }
+                      recorder?.let {
+                          lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+                          runCatching { wm.updateViewLayout(it, lp) }
                       }
                       Unit
                   }
@@ -295,7 +294,7 @@ jobs:
                       override fun onCompleted(g: GestureDescription?) = restore()
                       override fun onCancelled(g: GestureDescription?) = restore()
                   }, handler)
-                  if (!ok) restore() else handler.postDelayed({ restore() }, maxOf(s.durMs, 10L) + 300)
+                  if (!ok) restore()
               }
 
               private fun dispatch(s: Stroke) { dispatchGesture(gesture(s), null, null) }
