@@ -279,11 +279,15 @@ jobs:
                   if (lp == null || v == null) { forwarding = false; return }
                   lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                   runCatching { wm.updateViewLayout(v, lp) }
+                  var done = false
                   val restore = {
-                      forwarding = false
-                      recorder?.let {
-                          lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-                          runCatching { wm.updateViewLayout(it, lp) }
+                      if (!done) {
+                          done = true
+                          forwarding = false
+                          recorder?.let {
+                              lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+                              runCatching { wm.updateViewLayout(it, lp) }
+                          }
                       }
                       Unit
                   }
@@ -291,7 +295,7 @@ jobs:
                       override fun onCompleted(g: GestureDescription?) = restore()
                       override fun onCancelled(g: GestureDescription?) = restore()
                   }, handler)
-                  if (!ok) restore()
+                  if (!ok) restore() else handler.postDelayed({ restore() }, maxOf(s.durMs, 10L) + 300)
               }
 
               private fun dispatch(s: Stroke) { dispatchGesture(gesture(s), null, null) }
